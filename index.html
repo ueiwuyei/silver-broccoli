@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>多球追捕对应颜色点游戏-点会转弯躲避+环绕屏幕</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(135deg, #1a2a6c, #b21f1f, #1a2a6c);
+            background-size: 400% 400%;
+            animation: gradientBG 15s ease infinite;
+        }
+        
+        @keyframes gradientBG {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        
+        #gameCanvas {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // 获取canvas元素和上下文
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 设置canvas大小为窗口大小
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        // 定义粒子效果类
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = Math.random() * 3 + 1;
+                this.velocity = {
+                    x: (Math.random() - 0.5) * 4,
+                    y: (Math.random() - 0.5) * 4
+                };
+                this.alpha = 1;
+                this.decay = 0.015;
+            }
+            
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.alpha -= this.decay;
+                this.radius *= 0.97;
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // 定义球类
+        class Ball {
+            constructor(x, y, color, targetColor) {
+                this.x = x;
+                this.y = y;
+                this.radius = 20;
+                this.color = color;
+                this.speed = 2;
+                this.targetColor = targetColor; // 对应的目标点颜色
+                this.target = null; // 当前目标点
+            }
+            
+            // 移动球
+            move() {
+                if (!this.target) return;
+                
+                // 计算方向向量
+                const dx = this.target.x - this.x;
+                const dy = this.target.y - this.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                // 如果球接近目标点，就生成新目标点
+                if (distance < this.radius + this.target.radius) {
+                    // 创建吃点特效
+                    createEatEffect(this.target.x, this.target.y, this.target.color);
+                    // 从目标点数组中移除已吃掉的目标点
+                    targets = targets.filter(t => t !== this.target);
+                    // 生成新目标点
+                    generateTarget(this.targetColor);
+                    // 为球重新分配目标
+                    this.target = targets.find(t => t.color === this.targetColor);
+                    return;
+                }
+                
+                // 归一化方向向量并乘以速度
+                const moveX = (dx / distance) * this.speed;
+                const moveY = (dy / distance) * this.speed;
+                
+                // 更新球的位置
+                this.x += moveX;
+                this.y += moveY;
+                
+                // 环绕屏幕边界
+                if (this.x < -this.radius) this.x = canvas.width + this.radius;
+                if (this.x > canvas.width + this.radius) this.x = -this.radius;
+                if (this.y < -this.radius) this.y = canvas.height + this.radius;
+                if (this.y > canvas.height + this.radius) this.y = -this.radius;
+            }
+            
+            // 绘制球
+            draw() {
+                // 绘制球体
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 绘制高光效果
+                ctx.beginPath();
+                ctx.arc(this.x - this.radius/3, this.y - this.radius/3, this.radius/3, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.fill();
+                
+                ctx.closePath();
+            }
+        }
+        
+        // 定义目标点类
+        class Target {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.radius = 8;
+                this.color = color;
+                this.pulse = 0; // 脉冲效果
+                this.pulseDirection = 1;
+                this.baseSpeed = 2.02; // 点的移动速度（比球快1%）
+                this.maxSpeed = this.baseSpeed;
+                this.vx = (Math.random() - 0.5) * this.baseSpeed * 2; // 随机初始速度
+                this.vy = (Math.random() - 0.5) * this.baseSpeed * 2;
+                this.chaseRadius = 150; // 追逐半径
+                this.turnFactor = 0.1; // 转弯因子
+                this.avoidDistance = 50; // 避开距离
+            }
+            
+            // 更新点的位置
+            update() {
+                // 脉冲效果
+                this.pulse += 0.05 * this.pulseDirection;
+                if (this.pulse > 2) this.pulseDirection = -1;
+                if (this.pulse < 0) this.pulseDirection = 1;
+                
+                // 寻找对应的球
+                const ball = balls.find(b => b.targetColor === this.color);
+                
+                if (ball) {
+                    // 计算到球的距离
+                    const dx = this.x - ball.x;
+                    const dy = this.y - ball.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    // 如果在追逐半径内，则躲避球
+                    if (distance < this.chaseRadius) {
+                        // 计算躲避方向（远离球）
+                        const angle = Math.atan2(dy, dx);
+                        
+                        // 当距离很近时，增加转弯力度
+                        const turnIntensity = Math.min(1, this.avoidDistance / distance);
+                        
+                        // 计算当前速度方向
+                        const currentSpeed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                        const currentAngle = Math.atan2(this.vy, this.vx);
+                        
+                        // 计算目标躲避角度（与球的方向相反）
+                        const targetAngle = angle;
+                        
+                        // 计算角度差
+                        let angleDiff = targetAngle - currentAngle;
+                        // 规范化角度差到 [-π, π] 范围
+                        while (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+                        while (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+                        
+                        // 根据距离调整转弯速度
+                        const turnAmount = this.turnFactor * turnIntensity;
+                        
+                        // 选择更小的转弯方向
+                        if (Math.abs(angleDiff) > turnAmount) {
+                            if (angleDiff > 0) {
+                                this.vx = Math.cos(currentAngle + turnAmount) * currentSpeed;
+                                this.vy = Math.sin(currentAngle + turnAmount) * currentSpeed;
+                            } else {
+                                this.vx = Math.cos(currentAngle - turnAmount) * currentSpeed;
+                                this.vy = Math.sin(currentAngle - turnAmount) * currentSpeed;
+                            }
+                        } else {
+                            // 直接使用目标角度
+                            this.vx = Math.cos(targetAngle) * this.maxSpeed;
+                            this.vy = Math.sin(targetAngle) * this.maxSpeed;
+                        }
+                        
+                        // 确保速度不超过最大值
+                        const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                        if (speed > this.maxSpeed) {
+                            this.vx = (this.vx / speed) * this.maxSpeed;
+                            this.vy = (this.vy / speed) * this.maxSpeed;
+                        }
+                    } else {
+                        // 随机移动
+                        if (Math.random() < 0.02) { // 2% 概率改变方向
+                            this.vx = (Math.random() - 0.5) * this.baseSpeed * 2;
+                            this.vy = (Math.random() - 0.5) * this.baseSpeed * 2;
+                            
+                            // 限制速度
+                            const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                            if (speed > this.maxSpeed) {
+                                this.vx = (this.vx / speed) * this.maxSpeed;
+                                this.vy = (this.vy / speed) * this.maxSpeed;
+                            }
+                        }
+                    }
+                }
+                
+                // 更新位置
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // 环绕屏幕边界
+                if (this.x < -this.radius) this.x = canvas.width + this.radius;
+                if (this.x > canvas.width + this.radius) this.x = -this.radius;
+                if (this.y < -this.radius) this.y = canvas.height + this.radius;
+                if (this.y > canvas.height + this.radius) this.y = -this.radius;
+            }
+            
+            // 绘制目标点
+            draw() {
+                // 绘制外圈脉冲效果
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius + this.pulse, 0, Math.PI * 2);
+                ctx.fillStyle = this.color + '40'; // 添加透明度
+                ctx.fill();
+                
+                // 绘制中心点
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 绘制中心亮点
+                ctx.beginPath();
+                ctx.arc(this.x - this.radius/2, this.y - this.radius/2, this.radius/3, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+                ctx.fill();
+            }
+        }
+        
+        // 粒子数组
+        let particles = [];
+        
+        // 创建吃点特效
+        function createEatEffect(x, y, color) {
+            for (let i = 0; i < 30; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+        
+        // 创建生成点特效
+        function createSpawnEffect(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+        
+        // 创建球
+        const balls = [
+            new Ball(canvas.width * 0.25, canvas.height / 2, '#3498db', '#3498db'), // 蓝色球追蓝色点
+            new Ball(canvas.width * 0.5, canvas.height / 2, '#f1c40f', '#f1c40f'), // 黄色球追黄色点
+            new Ball(canvas.width * 0.75, canvas.height / 2, '#2ecc71', '#2ecc71')  // 绿色球追绿色点
+        ];
+        
+        // 目标点数组
+        let targets = [];
+        
+        // 生成随机目标点
+        function generateTarget(color) {
+            const x = Math.random() * (canvas.width - 2 * 8) + 8;
+            const y = Math.random() * (canvas.height - 2 * 8) + 8;
+            const newTarget = new Target(x, y, color);
+            targets.push(newTarget);
+            // 创建生成点特效
+            createSpawnEffect(x, y, color);
+        }
+        
+        // 初始化每种颜色的目标点
+        generateTarget('#3498db'); // 蓝色点
+        generateTarget('#f1c40f'); // 黄色点
+        generateTarget('#2ecc71'); // 绿色点
+        
+        // 为每个球分配初始目标
+        balls.forEach(ball => {
+            ball.target = targets.find(t => t.color === ball.targetColor);
+        });
+        
+        // 碰撞检测和躲避
+        function handleCollisions() {
+            for (let i = 0; i < balls.length; i++) {
+                for (let j = i + 1; j < balls.length; j++) {
+                    const ball1 = balls[i];
+                    const ball2 = balls[j];
+                    
+                    const dx = ball2.x - ball1.x;
+                    const dy = ball2.y - ball1.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    // 如果球碰撞，让它们互相推开
+                    if (distance < ball1.radius + ball2.radius) {
+                        // 计算碰撞后的分离方向
+                        const angle = Math.atan2(dy, dx);
+                        const targetX = ball1.x + Math.cos(angle) * (ball1.radius + ball2.radius);
+                        const targetY = ball1.y + Math.sin(angle) * (ball1.radius + ball2.radius);
+                        
+                        // 计算需要移动的距离
+                        const moveX = (targetX - ball2.x) * 0.5;
+                        const moveY = (targetY - ball2.y) * 0.5;
+                        
+                        // 移动球以避免碰撞
+                        ball1.x -= moveX;
+                        ball1.y -= moveY;
+                        ball2.x += moveX;
+                        ball2.y += moveY;
+                    }
+                }
+            }
+        }
+        
+        // 更新粒子
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+        
+        // 绘制粒子
+        function drawParticles() {
+            particles.forEach(particle => particle.draw());
+        }
+        
+        // 清除画布
+        function clearCanvas() {
+            // 使用半透明覆盖创建拖尾效果
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        
+        // 绘制所有元素
+        function drawAll() {
+            // 绘制所有球
+            balls.forEach(ball => ball.draw());
+            
+            // 绘制所有目标点
+            targets.forEach(target => {
+                target.update();
+                target.draw();
+            });
+            
+            // 绘制粒子特效
+            drawParticles();
+        }
+        
+        // 主动画循环
+        function animate() {
+            clearCanvas();
+            
+            // 移动所有球
+            balls.forEach(ball => ball.move());
+            
+            // 处理碰撞
+            handleCollisions();
+            
+            // 更新粒子
+            updateParticles();
+            
+            // 绘制所有元素
+            drawAll();
+            
+            requestAnimationFrame(animate);
+        }
+        
+        // 开始动画
+        animate();
+        
+        // 窗口大小改变时调整canvas
+        window.addEventListener('resize', function() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            // 重新定位球到合适位置
+            balls[0].x = canvas.width * 0.25;
+            balls[0].y = canvas.height / 2;
+            balls[1].x = canvas.width * 0.5;
+            balls[1].y = canvas.height / 2;
+            balls[2].x = canvas.width * 0.75;
+            balls[2].y = canvas.height / 2;
+            
+            // 重新生成目标点
+            targets = [];
+            generateTarget('#3498db'); // 蓝色点
+            generateTarget('#f1c40f'); // 黄色点
+            generateTarget('#2ecc71'); // 绿色点
+            
+            // 为每个球重新分配目标
+            balls.forEach(ball => {
+                ball.target = targets.find(t => t.color === ball.targetColor);
+            });
+        });
+    </script>
+</body>
